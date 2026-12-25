@@ -23,6 +23,12 @@ offset is most likely). Before the rotation and scaling of the augmentation the 
 the central half of the final patch. Random patches are not jittered; a case without any foreground, where nnU-Net falls
 back to a random patch even when foreground is forced, is jittered too (then clamped), which changes nothing that
 matters.
+
+_FGJitterUniform trainers: the same, but the offset is drawn uniformly from all integers within +-25 % of the final
+patch size. This is closer to what sliding-window prediction relies on: with step size 0.5 a voxel's distance to the
+nearest tile centre is uniform within +-25 %, and that tile gets almost all of the blending weight. The influence of a
+tile position on the final prediction is nearly flat up to 15 %, half at 25 % and close to 0 beyond 35 % (std of the
+offsets 15.5 % of the tile, uniform +-25 %: 14.4 %, Gaussian jitter: 11 %).
 """
 from functools import lru_cache
 
@@ -79,15 +85,21 @@ _CLAMPED_LOADER = {
 
 
 @lru_cache(maxsize=None)
-def fg_jitter_distribution(final_patch_size_1d: int, max_fraction: float = 0.25, sigma_scale: float = 1. / 8):
+def fg_jitter_distribution(final_patch_size_1d: int, max_fraction: float = 0.25, sigma_scale: float = 1. / 8,
+                           mode: str = 'gaussian'):
     """
-    Integer offsets in [-floor(max_fraction * size), floor(max_fraction * size)] and their probabilities, proportional
-    to the 1d profile of the sliding-window Gaussian (nnunetv2.inference.sliding_window_prediction.compute_gaussian,
-    sigma = size * sigma_scale) at that distance from the tile centre.
+    Integer offsets in [-floor(max_fraction * size), floor(max_fraction * size)] and their probabilities.
+    mode 'gaussian': proportional to the 1d profile of the sliding-window Gaussian
+    (nnunetv2.inference.sliding_window_prediction.compute_gaussian, sigma = size * sigma_scale) at that distance from the
+    tile centre. mode 'uniform': all offsets equally likely.
     """
     size = int(final_patch_size_1d)
     max_offset = int(np.floor(max_fraction * size))
     offsets = np.arange(-max_offset, max_offset + 1)
+    if mode == 'uniform':
+        return offsets, np.full(len(offsets), 1. / len(offsets))
+    if mode != 'gaussian':
+        raise ValueError(f'unknown jitter mode {mode}')
     sigma = size * sigma_scale
     if max_offset == 0 or sigma <= 1e-15:
         return np.zeros(1, dtype=int), np.ones(1)
@@ -99,11 +111,11 @@ def fg_jitter_distribution(final_patch_size_1d: int, max_fraction: float = 0.25,
     return offsets, weights / weights.sum()
 
 
-def draw_fg_jitter(final_patch_size, max_fraction: float = 0.25):
+def draw_fg_jitter(final_patch_size, max_fraction: float = 0.25, mode: str = 'gaussian'):
     """One offset per axis, independently (the Gaussian map is the product of its 1d profiles)."""
     out = []
     for size in final_patch_size:
-        offsets, p = fg_jitter_distribution(int(size), max_fraction)
+        offsets, p = fg_jitter_distribution(int(size), max_fraction, mode=mode)
         out.append(int(np.random.choice(offsets, p=p)) if len(offsets) > 1 else 0)
     return out
 
@@ -112,13 +124,15 @@ class _FGJitterLoaderMixin(object):
     """Loader mixin: foreground patches shifted by draw_fg_jitter (module docstring). Put it after the clamp mixin, so
     that the jittered patch is clamped."""
     fg_jitter_max_fraction = 0.25
+    fg_jitter_mode = 'gaussian'
 
     def get_bbox(self, identifier, data_shape, force_fg, overwrite_class=None, verbose=False):
         bbox_lbs, _ = super().get_bbox(identifier, data_shape, force_fg, overwrite_class, verbose)
         # the same condition under which nnUNetDataLoader.get_bbox centres the patch on a foreground voxel
         if force_fg or self.has_ignore:
             # final_patch_size has a leading 1 for 2d data, which never gets an offset
-            jitter = draw_fg_jitter(self.final_patch_size[-len(data_shape):], self.fg_jitter_max_fraction)
+            jitter = draw_fg_jitter(self.final_patch_size[-len(data_shape):], self.fg_jitter_max_fraction,
+                                    self.fg_jitter_mode)
             bbox_lbs = [int(bbox_lbs[d] + jitter[d]) for d in range(len(data_shape))]
         return bbox_lbs, [bbox_lbs[d] + self.patch_size[d] for d in range(len(data_shape))]
 
@@ -134,6 +148,25 @@ class nnUNetDataLoaderSplitCropClampFGJitter(_ClampFGBBoxLoaderMixin, _FGJitterL
 _CLAMPED_JITTER_LOADER = {
     nnUNetDataLoader: nnUNetDataLoaderClampFGJitter,
     nnUNetDataLoaderSplitCrop: nnUNetDataLoaderSplitCropClampFGJitter,
+}
+
+
+class _FGJitterUniformLoaderMixin(_FGJitterLoaderMixin):
+    fg_jitter_mode = 'uniform'
+
+
+class nnUNetDataLoaderClampFGJitterUniform(_ClampFGBBoxLoaderMixin, _FGJitterUniformLoaderMixin, nnUNetDataLoader):
+    pass
+
+
+class nnUNetDataLoaderSplitCropClampFGJitterUniform(_ClampFGBBoxLoaderMixin, _FGJitterUniformLoaderMixin,
+                                                    nnUNetDataLoaderSplitCrop):
+    pass
+
+
+_CLAMPED_JITTER_UNIFORM_LOADER = {
+    nnUNetDataLoader: nnUNetDataLoaderClampFGJitterUniform,
+    nnUNetDataLoaderSplitCrop: nnUNetDataLoaderSplitCropClampFGJitterUniform,
 }
 
 
@@ -174,6 +207,11 @@ class _ClampFGBBoxMixin(object):
 class _FGJitterMixin(object):
     """Trainer mixin, before _ClampFGBBoxMixin: foreground patches jittered, then clamped (module docstring)."""
     _clamped_loader_map = _CLAMPED_JITTER_LOADER
+
+
+class _FGJitterUniformMixin(object):
+    """As _FGJitterMixin, with the offset drawn uniformly within +-25 % (module docstring)."""
+    _clamped_loader_map = _CLAMPED_JITTER_UNIFORM_LOADER
 
 
 class nnUNetTrainer_ClampFGBBox(_ClampFGBBoxMixin, _TrainDataloaderHookMixin, nnUNetTrainer):
@@ -285,5 +323,66 @@ class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGB
 
 class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_FGJitter_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent(
         _FGJitterMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent):
+    pass
+
+
+# foreground patches jittered uniformly within +-25 %, then clamped (module docstring)
+class nnUNetTrainer_ClampFGBBox_FGJitterUniform(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ClampFGBBox):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_FGJitterUniform(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_FGJitterUniform_1Percent(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_1Percent):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_ClampFGBBox_FGJitterUniform(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_ClampFGBBox):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_FGJitterUniform(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_FGJitterUniform_1Percent(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_1Percent):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_FGJitterUniform_NoStandardize1x1x1_NoWDGates(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_NoStandardize1x1x1_NoWDGates):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_FGJitterUniform_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_ClampFGBBox_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_FGJitterUniform_NoStandardize1x1x1_NoWDGates(
+        _FGJitterUniformMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1_NoWDGates):
+    pass
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_FGJitterUniform_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent(
+        _FGJitterUniformMixin,
         nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent):
     pass
