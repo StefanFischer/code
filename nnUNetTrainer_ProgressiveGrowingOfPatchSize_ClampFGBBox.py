@@ -268,6 +268,20 @@ class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGB
     1 x 1 x 1 and no weight decay on the gates (full run)."""
 
 
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1(
+        _ClampFGBBoxMixin, NoStandardize1x1x1Mixin, _StageNormLogMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop):
+    """Split-crop PGPS (Performance, foreground patient first) with clamped foreground patches and no standardization
+    at 1 x 1 x 1; weight decay as in nnU-Net, gates included (full run)."""
+
+
+class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1_1Percent(
+        _ClampFGBBoxMixin, NoStandardize1x1x1Mixin, _StageNormLogMixin,
+        nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_1Percent):
+    """Short debug run of nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1
+    (nnU-Net's weight decay, no WDProxy)."""
+
+
 class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_ClampFGBBox_NoStandardize1x1x1_NoWDGates_WDProxy_1Percent(
         _ClampFGBBoxMixin, _NoWDGatesMixin, NoStandardize1x1x1Mixin, _OnePercentWDProxyMixin, _StageNormLogMixin,
         nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_1Percent):
