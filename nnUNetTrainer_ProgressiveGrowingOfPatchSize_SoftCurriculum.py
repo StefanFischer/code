@@ -190,21 +190,6 @@ class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Efficiency_SoftCurriculum_1Per
     pass
 
 
-class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SoftCurriculum(
-        _SoftCurriculumMixin, nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance):
-    pass
-
-
-class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SoftCurriculum_10Percent(
-        _SoftCurriculumMixin, nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_10Percent):
-    pass
-
-
-class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SoftCurriculum_1Percent(
-        _SoftCurriculumMixin, nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_1Percent):
-    pass
-
-
 class nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop_SoftCurriculum(
         _SoftCurriculumMixin, nnUNetTrainer_ProgressiveGrowingOfPatchSize_Performance_SplitCrop):
     pass
